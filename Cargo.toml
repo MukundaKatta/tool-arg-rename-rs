@@ -1,0 +1,13 @@
+[package]
+name = "tool-arg-rename"
+version = "0.1.0"
+edition = "2021"
+description = "Convert LLM tool arg key names between snake_case, camelCase, PascalCase, and kebab-case"
+license = "MIT"
+repository = "https://github.com/MukundaKatta/tool-arg-rename-rs"
+keywords = ["llm", "tools", "rename", "case", "snake-case"]
+categories = ["text-processing"]
+exclude = ["target/*", ".github/*", "*.log"]
+
+[dependencies]
+serde_json = "1"
