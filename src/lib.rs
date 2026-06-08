@@ -25,6 +25,12 @@ use std::collections::{HashMap, HashSet};
 // ---- case converters -------------------------------------------------------
 
 /// Split a string into lowercase word tokens regardless of naming convention.
+///
+/// Boundaries are detected at `_`, `-`, and ASCII whitespace separators, and
+/// at lower/digit-to-upper transitions within a part (e.g. `userId` and
+/// `v2Api`). A run of consecutive uppercase letters is treated as a single
+/// token, so an embedded acronym such as `HTTPServer` becomes one word
+/// (`httpserver`) rather than `http` + `server`.
 fn split_words(s: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     // Split on separator chars first, then handle camelCase/PascalCase within each part
@@ -37,11 +43,9 @@ fn split_words(s: &str) -> Vec<String> {
         for (i, &ch) in chars.iter().enumerate() {
             if ch.is_ascii_uppercase() && i > 0 {
                 let prev = chars[i - 1];
-                if prev.is_ascii_lowercase() || prev.is_ascii_digit() {
-                    if !current.is_empty() {
-                        out.push(current.to_ascii_lowercase());
-                        current = String::new();
-                    }
+                if (prev.is_ascii_lowercase() || prev.is_ascii_digit()) && !current.is_empty() {
+                    out.push(current.to_ascii_lowercase());
+                    current = String::new();
                 }
             }
             current.push(ch);
@@ -54,16 +58,28 @@ fn split_words(s: &str) -> Vec<String> {
 }
 
 /// Convert to `snake_case`.
+///
+/// ```
+/// assert_eq!(tool_arg_rename::to_snake("userId"), "user_id");
+/// ```
 pub fn to_snake(s: &str) -> String {
     split_words(s).join("_")
 }
 
 /// Convert to `kebab-case`.
+///
+/// ```
+/// assert_eq!(tool_arg_rename::to_kebab("userId"), "user-id");
+/// ```
 pub fn to_kebab(s: &str) -> String {
     split_words(s).join("-")
 }
 
 /// Convert to `camelCase`.
+///
+/// ```
+/// assert_eq!(tool_arg_rename::to_camel("user_id"), "userId");
+/// ```
 pub fn to_camel(s: &str) -> String {
     let parts = split_words(s);
     if parts.is_empty() {
@@ -81,6 +97,10 @@ pub fn to_camel(s: &str) -> String {
 }
 
 /// Convert to `PascalCase`.
+///
+/// ```
+/// assert_eq!(tool_arg_rename::to_pascal("user_id"), "UserId");
+/// ```
 pub fn to_pascal(s: &str) -> String {
     split_words(s)
         .iter()
@@ -111,7 +131,10 @@ pub struct RenameOptions {
 
 impl RenameOptions {
     pub fn style(s: &str) -> Self {
-        Self { style: Some(s.to_owned()), ..Default::default() }
+        Self {
+            style: Some(s.to_owned()),
+            ..Default::default()
+        }
     }
 
     pub fn with_mapping(mut self, m: HashMap<String, String>) -> Self {
@@ -132,19 +155,50 @@ impl RenameOptions {
 
 // ---- rename ---------------------------------------------------------------
 
-/// Rewrite dict keys via style, explicit mapping, or both.
+/// Rewrite object keys via style, explicit mapping, or both.
 ///
-/// Returns `Err` if `style` is set to an unknown value.
+/// Renaming precedence for each key is: [`RenameOptions::skip`] (left
+/// unchanged) → [`RenameOptions::mapping`] (explicit rename) →
+/// [`RenameOptions::style`] (case conversion). When none apply the key is
+/// kept as-is. Non-object values are returned unchanged.
+///
+/// This function never fails: an unrecognized [`RenameOptions::style`] is
+/// treated as a no-op. Use [`rename_checked`] if you want an error returned
+/// for an invalid style instead.
+///
+/// ```
+/// use tool_arg_rename::{rename, RenameOptions};
+/// use serde_json::json;
+///
+/// let opts = RenameOptions::style("snake_case");
+/// let out = rename(&json!({"userId": 1}), &opts);
+/// assert_eq!(out, json!({"user_id": 1}));
+/// ```
 pub fn rename(value: &Value, opts: &RenameOptions) -> Value {
     walk(value, opts)
 }
 
-/// Same as `rename` but returns an error on invalid style.
+/// Same as [`rename`] but validates [`RenameOptions::style`] first.
+///
+/// Returns `Err` with a descriptive message if `style` is set to a value
+/// other than `"snake_case"`, `"camelCase"`, `"PascalCase"`, or
+/// `"kebab-case"`. A `None` style is always accepted.
+///
+/// ```
+/// use tool_arg_rename::{rename_checked, RenameOptions};
+/// use serde_json::json;
+///
+/// let opts = RenameOptions::style("does-not-exist");
+/// assert!(rename_checked(&json!({"a": 1}), &opts).is_err());
+/// ```
 pub fn rename_checked(value: &Value, opts: &RenameOptions) -> Result<Value, String> {
     if let Some(style) = &opts.style {
         let valid = ["snake_case", "camelCase", "PascalCase", "kebab-case"];
         if !valid.contains(&style.as_str()) {
-            return Err(format!("unknown style {:?}; expected one of {:?}", style, valid));
+            return Err(format!(
+                "unknown style {:?}; expected one of {:?}",
+                style, valid
+            ));
         }
     }
     Ok(walk(value, opts))
@@ -174,7 +228,11 @@ fn walk(value: &Value, opts: &RenameOptions) -> Value {
                 } else {
                     k.clone()
                 };
-                let new_val = if opts.recursive { walk(v, opts) } else { v.clone() };
+                let new_val = if opts.recursive {
+                    walk(v, opts)
+                } else {
+                    v.clone()
+                };
                 out.insert(new_key, new_val);
             }
             Value::Object(out)
